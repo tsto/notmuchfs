@@ -982,7 +982,12 @@ static int notmuchfs_rmdir (const char* path)
 
 static int notmuchfs_rename (const char* from, const char* to, unsigned int flags)
 {
- UNUSED(flags);
+ /* RENAME_NOREPLACE is passed on to the real rename. RENAME_EXCHANGE is
+  * refused: it would have to swap the two files in the database too, and
+  * ignored it would become a plain rename that overwrites the target.
+  */
+ if (flags & ~RENAME_NOREPLACE)
+   return -EINVAL;
 
  assert(from[0] == '/');
  assert(to[0] == '/');
@@ -1001,7 +1006,7 @@ static int notmuchfs_rename (const char* from, const char* to, unsigned int flag
     */
    LOG_TRACE("rename(%s, %s)\n", from + 1, to + 1);
 
-   if (rename(from + 1, to + 1) == 0)
+   if (renameat2(AT_FDCWD, from + 1, AT_FDCWD, to + 1, flags) == 0)
      return 0;
    else
      return -errno;
@@ -1078,7 +1083,8 @@ static int notmuchfs_rename (const char* from, const char* to, unsigned int flag
  string_replace(trans_name_to, '#', '/');
 
  LOG_TRACE("rename(%s, %s)\n", trans_name_from, trans_name_to);
- if (rename(trans_name_from, trans_name_to) == -1)
+ if (renameat2(AT_FDCWD, trans_name_from, AT_FDCWD, trans_name_to,
+               flags) == -1)
    return -errno;
 
 
