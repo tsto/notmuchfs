@@ -1123,12 +1123,12 @@ static int notmuchfs_rename (const char* from, const char* to, unsigned int flag
     */
    notmuch_message_t *p_message;
    LOG_TRACE("rename notmuch lookup by name: %s\n", trans_name_to);
+   /* The message is not there if notmuch could not index the file, e.g.
+    * because it is not mail; the file is renamed all the same.
+    */
    if (notmuch_database_find_message_by_filename(p_ctx->db, trans_name_to,
                                                  &p_message) ==
-       NOTMUCH_STATUS_SUCCESS) {
-     /* We just put it there, it should still be there. */
-     assert(p_message != NULL);
-
+       NOTMUCH_STATUS_SUCCESS && p_message != NULL) {
      LOG_TRACE("notmuch_message_maildir_flags_to_tags(%s)\n", trans_name_to);
      notmuch_message_maildir_flags_to_tags(p_message);
 
