@@ -1345,6 +1345,30 @@ static int notmuchfs_opt_proc (void             *data,
 
 /*============================================================================*/
 
+/**
+ * Make 'path', an option given on the command line, absolute. Once mounted,
+ * notmuchfs runs in another directory: fuse_daemonize() changes to / and
+ * notmuchfs_init() to the backing directory. An absolute path is kept as it
+ * is, since the notmuch database path that mail_dir sets is part of every
+ * virtual file name.
+ *
+ * @param[in,out] p_path The path, replaced by an absolute one if relative.
+ * @return Whether 'path' is now absolute.
+ */
+static bool make_absolute (char **p_path)
+{
+ if ((*p_path)[0] == '/')
+   return TRUE;
+ char *abs_path = realpath(*p_path, NULL);
+ if (abs_path == NULL)
+   return FALSE;
+ free(*p_path);
+ *p_path = abs_path;
+ return TRUE;
+}
+
+/*============================================================================*/
+
 int main(int argc, char *argv[])
 {
  struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
@@ -1373,6 +1397,11 @@ int main(int argc, char *argv[])
    exit(1);
  }
 
+ if (!make_absolute(&global_config.backing_dir) ||
+     !make_absolute(&global_config.mail_dir)) {
+   fprintf(stderr, "Can't resolve a relative path: %s\n", strerror(errno));
+   exit(1);
+ }
 
  int ret = fuse_main(args.argc, args.argv, &notmuchfs_oper,
                      NULL /* userdata */);
