@@ -454,6 +454,8 @@ static int notmuchfs_opendir (const char* path, struct fuse_file_info* fi)
 
    LOG_TRACE("opendir list backing dir: %s\n", trans_name);
    dir_fd->fd = opendir(trans_name);
+   if (dir_fd->fd == NULL)
+     res = -errno;
  }
  else {
    const char *last_slash = strrchr(path + 1, '/');
@@ -982,7 +984,12 @@ static int notmuchfs_rmdir (const char* path)
 
 static int notmuchfs_rename (const char* from, const char* to, unsigned int flags)
 {
- UNUSED(flags);
+ /* RENAME_NOREPLACE is passed on to the real rename. RENAME_EXCHANGE is
+  * refused: it would have to swap the two files in the database too, and
+  * ignored it would become a plain rename that overwrites the target.
+  */
+ if (flags & ~RENAME_NOREPLACE)
+   return -EINVAL;
 
  assert(from[0] == '/');
  assert(to[0] == '/');
@@ -1001,7 +1008,7 @@ static int notmuchfs_rename (const char* from, const char* to, unsigned int flag
     */
    LOG_TRACE("rename(%s, %s)\n", from + 1, to + 1);
 
-   if (rename(from + 1, to + 1) == 0)
+   if (renameat2(AT_FDCWD, from + 1, AT_FDCWD, to + 1, flags) == 0)
      return 0;
    else
      return -errno;
@@ -1078,7 +1085,8 @@ static int notmuchfs_rename (const char* from, const char* to, unsigned int flag
  string_replace(trans_name_to, '#', '/');
 
  LOG_TRACE("rename(%s, %s)\n", trans_name_from, trans_name_to);
- if (rename(trans_name_from, trans_name_to) == -1)
+ if (renameat2(AT_FDCWD, trans_name_from, AT_FDCWD, trans_name_to,
+               flags) == -1)
    return -errno;
 
 
@@ -1123,12 +1131,12 @@ static int notmuchfs_rename (const char* from, const char* to, unsigned int flag
     */
    notmuch_message_t *p_message;
    LOG_TRACE("rename notmuch lookup by name: %s\n", trans_name_to);
+   /* The message is not there if notmuch could not index the file, e.g.
+    * because it is not mail; the file is renamed all the same.
+    */
    if (notmuch_database_find_message_by_filename(p_ctx->db, trans_name_to,
                                                  &p_message) ==
-       NOTMUCH_STATUS_SUCCESS) {
-     /* We just put it there, it should still be there. */
-     assert(p_message != NULL);
-
+       NOTMUCH_STATUS_SUCCESS && p_message != NULL) {
      LOG_TRACE("notmuch_message_maildir_flags_to_tags(%s)\n", trans_name_to);
      notmuch_message_maildir_flags_to_tags(p_message);
 
@@ -1199,6 +1207,13 @@ static int notmuchfs_unlink (const char* path)
      notmuch_database_find_message_by_filename(p_ctx->db, path, &message);
    switch (status) {
      case NOTMUCH_STATUS_SUCCESS:
+       /* The message is not there if notmuch could not index the file, e.g.
+        * because it is not mail: there is nothing to tag.
+        */
+       if (message == NULL) {
+         database_close(p_ctx);
+         return -ENOENT;
+       }
        break;
      case NOTMUCH_STATUS_OUT_OF_MEMORY:
        database_close(p_ctx);
@@ -1345,6 +1360,30 @@ static int notmuchfs_opt_proc (void             *data,
 
 /*============================================================================*/
 
+/**
+ * Make 'path', an option given on the command line, absolute. Once mounted,
+ * notmuchfs runs in another directory: fuse_daemonize() changes to / and
+ * notmuchfs_init() to the backing directory. An absolute path is kept as it
+ * is, since the notmuch database path that mail_dir sets is part of every
+ * virtual file name.
+ *
+ * @param[in,out] p_path The path, replaced by an absolute one if relative.
+ * @return Whether 'path' is now absolute.
+ */
+static bool make_absolute (char **p_path)
+{
+ if ((*p_path)[0] == '/')
+   return TRUE;
+ char *abs_path = realpath(*p_path, NULL);
+ if (abs_path == NULL)
+   return FALSE;
+ free(*p_path);
+ *p_path = abs_path;
+ return TRUE;
+}
+
+/*============================================================================*/
+
 int main(int argc, char *argv[])
 {
  struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
@@ -1373,6 +1412,11 @@ int main(int argc, char *argv[])
    exit(1);
  }
 
+ if (!make_absolute(&global_config.backing_dir) ||
+     !make_absolute(&global_config.mail_dir)) {
+   fprintf(stderr, "Can't resolve a relative path: %s\n", strerror(errno));
+   exit(1);
+ }
 
  int ret = fuse_main(args.argc, args.argv, &notmuchfs_oper,
                      NULL /* userdata */);
