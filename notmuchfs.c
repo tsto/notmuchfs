@@ -454,6 +454,8 @@ static int notmuchfs_opendir (const char* path, struct fuse_file_info* fi)
 
    LOG_TRACE("opendir list backing dir: %s\n", trans_name);
    dir_fd->fd = opendir(trans_name);
+   if (dir_fd->fd == NULL)
+     res = -errno;
  }
  else {
    const char *last_slash = strrchr(path + 1, '/');
