@@ -1207,6 +1207,13 @@ static int notmuchfs_unlink (const char* path)
      notmuch_database_find_message_by_filename(p_ctx->db, path, &message);
    switch (status) {
      case NOTMUCH_STATUS_SUCCESS:
+       /* The message is not there if notmuch could not index the file, e.g.
+        * because it is not mail: there is nothing to tag.
+        */
+       if (message == NULL) {
+         database_close(p_ctx);
+         return -ENOENT;
+       }
        break;
      case NOTMUCH_STATUS_OUT_OF_MEMORY:
        database_close(p_ctx);
